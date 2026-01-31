@@ -124,6 +124,8 @@ contract AgentReputation is ReentrancyGuard, Ownable2Step {
     event DisputeVote(uint256 indexed disputeId, address indexed voter, bool guilty, uint256 stake);
     event DisputeResolved(uint256 indexed disputeId, DisputeStatus status);
     event FeesWithdrawn(address indexed recipient, uint256 amount);
+    event VoteStakeClaimed(uint256 indexed disputeId, address indexed voter, uint256 amount);
+    event Erc8004LinkUpdated(address indexed agent, address oldLink, address newLink);
     
     // ============ Errors ============
     
@@ -147,6 +149,7 @@ contract AgentReputation is ReentrancyGuard, Ownable2Step {
     error CannotDisputeSelf();
     error ZeroAddress();
     error NoFeesToWithdraw();
+    error NoStakeToClaim();
     
     // ============ Constructor ============
     
@@ -346,6 +349,42 @@ contract AgentReputation is ReentrancyGuard, Ownable2Step {
         }
         
         emit DisputeResolved(disputeId, d.status);
+    }
+    
+    // ============ Vote Stake Claims ============
+    
+    /// @notice Claim back vote stake after a dispute is resolved
+    /// @param disputeId The dispute to claim stake from
+    /// @dev AUDIT FIX: Vote stakes were not being refunded
+    function claimVoteStake(uint256 disputeId) external nonReentrant {
+        Dispute storage d = disputes[disputeId];
+        if (d.status == DisputeStatus.Active) revert DisputeNotActive();
+        
+        uint256 stake = d.voteStake[msg.sender];
+        if (stake == 0) revert NoStakeToClaim();
+        
+        d.voteStake[msg.sender] = 0;
+        d.totalVoteStake -= stake;
+        
+        (bool success, ) = msg.sender.call{value: stake}("");
+        require(success, "Transfer failed");
+        
+        emit VoteStakeClaimed(disputeId, msg.sender, stake);
+    }
+    
+    // ============ Agent Management ============
+    
+    /// @notice Update ERC-8004 link for an agent
+    /// @param newLink The new ERC-8004 contract address
+    /// @dev AUDIT FIX: Allow agents to update their identity link
+    function updateErc8004Link(address newLink) external {
+        Agent storage a = agents[msg.sender];
+        if (!a.registered) revert AgentNotRegistered();
+        
+        address oldLink = a.erc8004Link;
+        a.erc8004Link = newLink;
+        
+        emit Erc8004LinkUpdated(msg.sender, oldLink, newLink);
     }
     
     // ============ Reputation Queries ============
